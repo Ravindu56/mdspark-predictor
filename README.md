@@ -2,7 +2,7 @@
 
 Resource-demand prediction service for MDSpark. Given a workload profile (algorithm, dataset size, iterations, driver count), it returns per-driver CPU and memory demand as an interval, a median and a p90 upper bound, so the MDSpark allocator can size each Spark driver before launch.
 
-> **Status: specification only.** Development starts after the Python prototype ([Multi-diver-spark-architecture-prototype](https://github.com/Ravindu56/Multi-diver-spark-architecture-prototype)) is finished and tagged. The full design lives in the [MDSpark base specification](https://github.com/Ravindu56/mdspark-framework/blob/main/docs/specs/mdspark-base-spec.md), §5.
+> **Status: stub (M2).** The service checks requests and serves health and metrics, but there is no trained model yet. It answers `503` to predictions, and MDSpark then uses static sizes. Training follows in M4. The full design is in the [MDSpark base specification](https://github.com/Ravindu56/mdspark-framework/blob/main/docs/specs/mdspark-base-spec.md), §5.
 
 ## Where this repo fits
 
@@ -26,31 +26,37 @@ The source of truth is `mdspark-framework/mdspark-api/contracts/predictor/v1/ope
 | GET | `/healthz`, `/readyz` | Liveness and readiness |
 | GET | `/metrics` | Prometheus metrics |
 
-```json
-// POST /v1/predict
-{ "algorithm": "kmeans", "dataset_bytes": 1073741824, "rows": 12000000,
-  "features": 20, "iterations": 30, "k": 8, "drivers": 4,
-  "sync_strategy": "allreduce" }
+Requests and answers are in [`contract/examples/valid`](contract/examples/valid). Memory is in MiB. The `status` of a prediction says how far to trust it:
 
-// 200 OK
-{ "model_version": "gbm-q-2026.11.1",
-  "cpu_cores": { "p50": 1.6, "upper": 2.4, "quantile": 0.90 },
-  "memory_mb": { "p50": 1800, "upper": 2600, "quantile": 0.90 },
-  "out_of_range": false, "out_of_range_features": [] }
+| Status | Meaning |
+| --- | --- |
+| `ok` | Every input is inside the training range |
+| `out_of_range` | The numbers are extrapolated; the allocator uses static sizes instead |
+| `unsupported` | No training data for this workload, so there are no numbers |
+
+## Run it
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest                          # includes checks against the contract
+.venv/bin/uvicorn service.app:app         # http://127.0.0.1:8000/healthz
+docker/build.sh                           # builds the image and prints its tag
 ```
 
-`out_of_range` is true when an input falls outside the training data recorded in the model card; the allocator then uses static sizing instead of trusting an extrapolation.
+A model is any object with the members of `Model` in `service/app.py`, passed to `create_app`.
 
-## Planned layout
+## Layout
+
+`training/` and `models/` do not exist yet.
 
 ```text
 mdspark-predictor/
-├── contract/        pinned copy of the C1 OpenAPI file + C3 run-record schema
+├── contract/        pinned copy of the C1 OpenAPI file and its examples
 ├── training/        ingest run records → features → train → evaluate
 ├── service/         FastAPI app, model loader, /metrics
 ├── models/          model cards only (weights in GitHub Releases or MinIO)
 ├── tests/           contract tests, coverage regression tests
-└── Dockerfile
+└── docker/          Dockerfile and build script
 ```
 
 ## Models
